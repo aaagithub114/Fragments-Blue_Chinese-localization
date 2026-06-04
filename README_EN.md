@@ -105,4 +105,6 @@ See `docs/KNOWLEDGE_ARCHIVE.md`.
 
 ## License
 
-For research and educational use only. Tool code may be used freely. Game data files remain the property of the original copyright holders.
+This project is licensed under the [MIT License](LICENSE).
+
+Tool code may be freely used, modified, and distributed. Game data files (LT.BIN, PR.BIN, SC.BIN, SLPM_662.03) are not included in this repository and remain the property of the original copyright holders.

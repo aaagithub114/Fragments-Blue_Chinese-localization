@@ -105,4 +105,6 @@ python tools/make_iso.py
 
 ## 许可
 
-仅供研究和学习使用。工具代码可自由使用，游戏数据文件版权归原作者。
+本项目采用 [MIT License](LICENSE)。
+
+工具代码可自由使用、修改和分发。游戏数据文件（LT.BIN、PR.BIN、SC.BIN、SLPM_662.03）不包含在本仓库中，版权归原作者。
