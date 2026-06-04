@@ -105,6 +105,4 @@ See `docs/KNOWLEDGE_ARCHIVE.md`.
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
-
-Tool code may be used freely. Game data files (JSON files in `data/`) remain the property of the original copyright holders and are provided for research and educational purposes only.
+For research and educational use only. Tool code may be used freely. Game data files remain the property of the original copyright holders.
