@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
+
+# 游戏二进制文件（版权方 Aplus/Square Enix，不可公开）
+data/*.BIN
+data/*.bin
+data/SLPM_*
+data/LT.*
+data/PR.*
+data/v5_*
+data/sc_text_export_v2.json
+
+# 构建产物
+*.iso
+*.ISO
+build/
