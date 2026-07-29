@@ -118,6 +118,7 @@ def main():
     ap.add_argument("--export", default=EXPORT, help="sc_text_export_v2.json")
     ap.add_argument("--font", default=None, help="字形 TTF（默认自动探测）")
     ap.add_argument("--pr", action="store_true", help="同时生成 PR_patched.BIN（菜单字体）")
+    ap.add_argument("--elf", default=None, help="ELF 翻译文件（列表格式），字符纳入分配")
     args = ap.parse_args()
     args.font = args.font or detect_font(["simhei.ttf", "simsun.ttc", "msyh.ttc"])
     if not args.font:
@@ -134,9 +135,12 @@ def main():
 
     inj = tool_path("chinese_glyph_injector.py")
 
-    # ① 字集分析 + 槽分配
-    run("①alloc", [PY, tool_path("build_alloc.py"), trans_path,
-                   "--out-alloc", alloc, "--out-new", newg])
+    # ① 字集分析 + 槽分配（--elf 让 ELF 独有字也纳入分配）
+    alloc_cmd = [PY, tool_path("build_alloc.py"), trans_path,
+                 "--out-alloc", alloc, "--out-new", newg]
+    if args.elf:
+        alloc_cmd += ["--elf", os.path.abspath(args.elf)]
+    run("①alloc", alloc_cmd)
 
     # ② 字形注入（LT 必出；PR 可选）
     # 🔴 必须用 --alloc(全槽覆盖)而非 --new(只注入新字形)：glyph_map 对 C_reuse 槽位大面积错误

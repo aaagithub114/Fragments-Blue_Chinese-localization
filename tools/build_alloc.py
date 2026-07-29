@@ -71,6 +71,8 @@ def main():
     ap.add_argument("--out-new", default=data_path("new_glyphs.json"))
     ap.add_argument("--reserve-zero", action="store_true", default=True,
                     help="保留 index 0(全角空格)不分配，默认开")
+    ap.add_argument("--elf", default=None,
+                    help="ELF 翻译文件（列表格式），扫描其字符纳入分配")
     args = ap.parse_args()
 
     trans = json.load(open(args.translation, encoding='utf-8'))
@@ -85,6 +87,23 @@ def main():
         for ch in v:
             if ch != "\n":
                 chars.add(ch)
+
+    # 并入 ELF 译文中的字符（避免 ELF 独有字漏分配）
+    if args.elf:
+        elf_data = json.load(open(args.elf, encoding='utf-8'))
+        if isinstance(elf_data, list):
+            for item in elf_data:
+                for line in item.get("cn", []):
+                    for ch in line:
+                        if ch != "\n":
+                            chars.add(ch)
+        elif isinstance(elf_data, dict):
+            for k, v in elf_data.items():
+                if k.startswith("_"):
+                    continue
+                for ch in str(v):
+                    if ch != "\n":
+                        chars.add(ch)
 
     # ── 第1遍：分出 C_reuse / C_new，收集 reuse 占用的 index ──
     reuse_list, new_list = [], []
