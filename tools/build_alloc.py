@@ -69,8 +69,9 @@ def main():
     ap.add_argument("translation")
     ap.add_argument("--out-alloc", default=data_path("alloc.json"))
     ap.add_argument("--out-new", default=data_path("new_glyphs.json"))
-    ap.add_argument("--reserve-zero", action="store_true", default=True,
-                    help="保留 index 0(全角空格)不分配，默认开")
+    ap.add_argument("--no-reserve-zero", dest="reserve_zero", action="store_false",
+                    default=True,
+                    help="允许把 index 0 分配给中文字（默认禁止，见 pool 注释）")
     ap.add_argument("--elf", default=None,
                     help="ELF 翻译文件（列表格式），扫描其字符纳入分配")
     args = ap.parse_args()
@@ -118,8 +119,15 @@ def main():
     # 空槽池：真正未使用的槽，全量中文翻译后所有非脚本槽可安全回收。
     # 优先级：汉字区(491..3455) > 尾段(3456..3498) > 假名区(208..490) > 符号区(0..207)。
     # ★ 须排除 reuse_idx：C_reuse 字形已有 index，C_new 不能分配到同一 index。
+    # 🔴 index 0 必须硬排除：回写器用它做等 token 补白（sc_bin_writer/choices_writer 的
+    #    SPACE=0），槽 0 一旦被写入字模，全部补白位会渲染成那个字。会话33 实测 v9 的
+    #    LT 槽0=孪，导致选项行尾出现 5/2/4 个「孪」。仅靠 used 集合排除不可靠——那取决
+    #    于 export 是否恰好含 index 0。
+    reserved = {0} if args.reserve_zero else set()
+
     def pool(lo, hi):
-        return [i for i in range(lo, hi + 1) if i not in used and i not in reuse_idx]
+        return [i for i in range(lo, hi + 1)
+                if i not in used and i not in reuse_idx and i not in reserved]
     free = pool(491, 3455) + pool(3456, 3498) + pool(208, 490) + pool(0, 207)
     free_iter = iter(free)
 
