@@ -77,6 +77,8 @@ def main():
     ap.add_argument("--sc", default=SCPATH)
     ap.add_argument("--export", default=EXPORT)
     ap.add_argument("--out", default=data_path("SC_patched.BIN"))
+    ap.add_argument("--verbose", action="store_true",
+                    help="逐条输出写入及全部失败详情（默认仅输出汇总和前20条失败）")
     args = ap.parse_args()
 
     trans = json.load(open(args.translation, encoding='utf-8'))
@@ -120,13 +122,21 @@ def main():
     open(args.out, 'wb').write(data)
     assert len(data) == 1966080, f"文件大小变了! {len(data)}"
     print(f"写入 {len(done)} 条 → {args.out}（文件大小不变 {len(data)}）")
-    for rid, old_l, new_l in done:
-        print(f"  #{rid} FF84 {old_l}→{new_l}")
+    if args.verbose:
+        for rid, old_l, new_l in done:
+            print(f"  #{rid} FF84 {old_l}→{new_l}")
     if overflow:
         print(f"\n溢出/跳过 {len(overflow)}（保留原文）:")
-        for rid, e in overflow: print(f"  #{rid}: {e}")
+        shown = overflow if args.verbose else overflow[:20]
+        for rid, e in shown:
+            print(f"  #{rid}: {e}")
+        if len(shown) < len(overflow):
+            print(f"  ... 另有 {len(overflow) - len(shown)} 条；用 --verbose 查看全部")
     if missing:
-        print(f"\n未在 export 找到: {missing}")
+        shown = missing if args.verbose else missing[:20]
+        print(f"\n未在 export 找到 {len(missing)} 条: {shown}")
+        if len(shown) < len(missing):
+            print(f"  ... 另有 {len(missing) - len(shown)} 条；用 --verbose 查看全部")
 
 
 if __name__ == "__main__":

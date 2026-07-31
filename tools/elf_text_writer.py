@@ -22,6 +22,8 @@ def main():
     ap.add_argument("--elf", default=ELF_PATH)
     ap.add_argument("--export", default=data_path("elf_text_export_v2.json"))
     ap.add_argument("--out", default=data_path("SLPM_662.03_patched"))
+    ap.add_argument("--verbose", action="store_true",
+                    help="输出全部溢出详情（默认最多显示20条）")
     args = ap.parse_args()
 
     trans = json.load(open(args.translation, encoding='utf-8'))
@@ -101,8 +103,11 @@ def main():
     print(f"写入 {done} 条 → {args.out}")
     if overflow:
         print(f"溢出/跳过 {len(overflow)}:")
-        for rid, off, e in overflow:
+        shown = overflow if args.verbose else overflow[:20]
+        for rid, off, e in shown:
             print(f"  #{rid} @{off}: {e}")
+        if len(shown) < len(overflow):
+            print(f"  ... 另有 {len(overflow) - len(shown)} 条；用 --verbose 查看全部")
 
 
 if __name__ == '__main__':

@@ -74,6 +74,8 @@ def main():
                     help="允许把 index 0 分配给中文字（默认禁止，见 pool 注释）")
     ap.add_argument("--elf", default=None,
                     help="ELF 翻译文件（列表格式），扫描其字符纳入分配")
+    ap.add_argument("--verbose", action="store_true",
+                    help="输出完整字符表和复用抽查（默认仅输出汇总）")
     args = ap.parse_args()
 
     trans = json.load(open(args.translation, encoding='utf-8'))
@@ -149,12 +151,14 @@ def main():
     json.dump(new_glyphs, open(args.out_new, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
 
     print(f"唯一中文字: {len(chars)}")
-    print(f"  C_reuse(复用现有字形): {len(reuse_list)} → {''.join(reuse_list)}")
-    print(f"  C_new(需造新字形):     {len(new_list)} → {''.join(new_list)}")
+    print(f"  C_reuse(复用现有字形): {len(reuse_list)}")
+    print(f"  C_new(需造新字形):     {len(new_list)}")
     print(f"全脚本已用槽: {len(used)}  空槽池: {len(free)}  余量: {len(free)-len(new_list)}")
     print(f"输出: {args.out_alloc} / {args.out_new}")
-    # 抽查几个复用项的渲染
-    print("复用抽查:", [(c, alloc[c], idx2char.get(alloc[c])) for c in reuse_list[:8]])
+    if args.verbose:
+        print(f"C_reuse 字符: {''.join(reuse_list)}")
+        print(f"C_new 字符: {''.join(new_list)}")
+        print("复用抽查:", [(c, alloc[c], idx2char.get(alloc[c])) for c in reuse_list[:8]])
 
 
 if __name__ == "__main__":

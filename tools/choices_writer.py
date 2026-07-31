@@ -46,6 +46,8 @@ def main():
     ap.add_argument("--sc", required=True, help="输入 SC.BIN（建议用已含对话补丁的 SC_patched.BIN）")
     ap.add_argument("--out", help="输出 SC.BIN（默认=--sc 就地改）")
     ap.add_argument("--verify", action="store_true", help="只重解码自验，不写文件")
+    ap.add_argument("--verbose", action="store_true",
+                    help="输出全部 overflow/不符详情（默认最多显示20条）")
     args = ap.parse_args()
 
     segs = json.load(open(args.segments, encoding='utf-8'))
@@ -88,16 +90,23 @@ def main():
         written += 1
 
     if missing_chars:
-        print("!! alloc 缺字（这些段被判 overflow 保留日文）：", "".join(sorted(missing_chars)))
+        chars = "".join(sorted(missing_chars))
+        shown = chars if args.verbose else chars[:80]
+        suffix = "" if len(shown) == len(chars) else f" ... 另有 {len(chars) - len(shown)} 字"
+        print("!! alloc 缺字（这些段被判 overflow 保留日文）：", shown + suffix)
     if overflow_ids:
         print("overflow 段（保留原文）：")
-        for sid, zh, n, cap in overflow_ids:
+        shown = overflow_ids if args.verbose else overflow_ids[:20]
+        for sid, zh, n, cap in shown:
             print("   setid=%-4d 需%d>cap%d  %s" % (sid, n, cap, zh))
+        if len(shown) < len(overflow_ids):
+            print("   ... 另有 %d 条；用 --verbose 查看全部" % (len(overflow_ids) - len(shown)))
 
     if args.verify:
         # 重解码 SC 的每段，与 zh 比对（用 alloc 反查 + index0=空）
         rev = {v: k for k, v in alloc.items()}
         ok = bad = 0
+        mismatches = []
         for s in segs:
             zh = s.get("zh", "")
             if s["ntok"] < 2 or not zh.strip():
@@ -109,7 +118,12 @@ def main():
                 ok += 1
             else:
                 bad += 1
-                print("  ✗ setid=%-4d 期望 %r 解得 %r" % (s["setid"], zh, dec))
+                mismatches.append((s["setid"], zh, dec))
+        shown = mismatches if args.verbose else mismatches[:20]
+        for sid, zh, dec in shown:
+            print("  ✗ setid=%-4d 期望 %r 解得 %r" % (sid, zh, dec))
+        if len(shown) < len(mismatches):
+            print("  ... 另有 %d 条；用 --verbose 查看全部" % (len(mismatches) - len(shown)))
         print("自验：%d 段逐字匹配，%d 段不符" % (ok, bad))
         return
 

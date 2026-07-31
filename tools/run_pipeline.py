@@ -98,7 +98,7 @@ def verify(translation, alloc_path, export_path, sc_patched):
                 cur.append(v)
         if cur:
             segs.append(cur)
-        decoded = "\n".join("".join(decode_idx(i) for i in s) for s in segs).rstrip("\n")
+        decoded = "\n".join("".join(decode_idx(i) for i in s) for s in segs)
         if decoded == cn:
             ok += 1
         elif toks == raw:
@@ -119,6 +119,8 @@ def main():
     ap.add_argument("--font", default=None, help="字形 TTF（默认自动探测）")
     ap.add_argument("--pr", action="store_true", help="同时生成 PR_patched.BIN（菜单字体）")
     ap.add_argument("--elf", default=None, help="ELF 翻译文件（列表格式），字符纳入分配")
+    ap.add_argument("--verbose", action="store_true",
+                    help="输出子步骤逐记录详情（默认仅输出汇总和有限失败详情）")
     args = ap.parse_args()
     args.font = args.font or detect_font(["simhei.ttf", "simsun.ttc", "msyh.ttc"])
     if not args.font:
@@ -127,6 +129,8 @@ def main():
     od = os.path.abspath(args.out_dir)
     os.makedirs(od, exist_ok=True)
     trans_path = os.path.abspath(args.translation)
+    sc_path = os.path.abspath(args.sc)
+    export_path = os.path.abspath(args.export)
     alloc   = os.path.join(od, "alloc.json")
     newg    = os.path.join(od, "new_glyphs.json")
     lt_out  = os.path.join(od, "LT_patched.BIN")
@@ -140,6 +144,8 @@ def main():
                  "--out-alloc", alloc, "--out-new", newg]
     if args.elf:
         alloc_cmd += ["--elf", os.path.abspath(args.elf)]
+    if args.verbose:
+        alloc_cmd.append("--verbose")
     run("①alloc", alloc_cmd)
 
     # ② 字形注入（LT 必出；PR 可选）
@@ -154,23 +160,32 @@ def main():
                            "--font", args.font, "--out", pr_out, "--pr"])
 
     # ③ SC 等 token 就地回写
-    run("③sc-write", [PY, tool_path("sc_bin_writer.py"), trans_path, alloc,
-                      "--sc", args.sc, "--export", args.export, "--out", sc_out])
+    sc_cmd = [PY, tool_path("sc_bin_writer.py"), trans_path, alloc,
+              "--sc", sc_path, "--export", export_path, "--out", sc_out]
+    if args.verbose:
+        sc_cmd.append("--verbose")
+    run("③sc-write", sc_cmd)
 
     # ④ 通用闭环自验
     print(f"\n{'='*60}\n[④verify] 重解码 SC_patched 逐条比对译文\n{'='*60}")
     trans = json.load(open(trans_path, encoding='utf-8'))
     total = len([k for k in trans if not k.startswith("_")])
-    ok, skipped, bad, missing, lines = verify(trans, alloc, args.export, sc_out)
-    for kind, *rest in lines:
+    ok, skipped, bad, missing, lines = verify(trans, alloc, export_path, sc_out)
+    shown_lines = lines if args.verbose else lines[:20]
+    for kind, *rest in shown_lines:
         if kind == "skip":
             rid, dec = rest
             print(f"  ~ #{rid} 保留原文(溢出/缺字): {dec.replace(chr(10),' / ')}")
         else:
             rid, dec, cn = rest
             print(f"  ✗ #{rid} 异常\n     期望: {cn!r}\n     解码: {dec!r}")
+    if len(shown_lines) < len(lines):
+        print(f"  ... 另有 {len(lines) - len(shown_lines)} 条；用 --verbose 查看全部")
     if missing:
-        print(f"  ! export 缺 id: {missing}")
+        shown_missing = missing if args.verbose else missing[:20]
+        print(f"  ! export 缺 id {len(missing)} 条: {shown_missing}")
+        if len(shown_missing) < len(missing):
+            print(f"  ... 另有 {len(missing) - len(shown_missing)} 条；用 --verbose 查看全部")
     print(f"\n闭环结果: {ok}/{total} 逐字匹配"
           + (f"  | {skipped} 保留原文" if skipped else "")
           + (f"  | {bad} 异常" if bad else "")
