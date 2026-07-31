@@ -501,11 +501,16 @@ def main():
             print("错误: 需要 --new 或 --alloc 参数", file=sys.stderr)
             return
         if args.pr:
-            inject_map(args.new, ensure_font(args.font), args.out, args.base or PR_BIN_PATH,
-                       header_size=0, glyph_count=2375, alloc_path=args.alloc)
-        else:
-            inject_map(args.new, ensure_font(args.font), args.out, args.base,
-                       header_size=0, glyph_count=GLYPH_COUNT, alloc_path=args.alloc)
+            print(
+                "错误: --pr 已停用。PR.BIN 不是字库，内部没有 144 字节字形槽。\n"
+                "      它是 LZSS 压缩的 4bpp 预渲染 UI 文本图集（静态反汇编 0x001A7D10 验证）。\n"
+                "      按旧路径注入会破坏压缩数据且不重算 hash。\n"
+                "      正确工具: tools/pr_bin.py / tools/pr_render.py，详见 docs/KNOWLEDGE_ARCHIVE.md §2.3",
+                file=sys.stderr,
+            )
+            return
+        inject_map(args.new, ensure_font(args.font), args.out, args.base,
+                   header_size=0, glyph_count=GLYPH_COUNT, alloc_path=args.alloc)
 
     elif args.command == 'inject-ram':
         slots = parse_slots(args.slots)
