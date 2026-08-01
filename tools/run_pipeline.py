@@ -119,6 +119,8 @@ def main():
     ap.add_argument("--font", default=None, help="字形 TTF（默认自动探测）")
     ap.add_argument("--pr", action="store_true", help="同时生成 PR_patched.BIN（菜单字体）")
     ap.add_argument("--elf", default=None, help="ELF 翻译文件（列表格式），字符纳入分配")
+    ap.add_argument("--elf-bin", default=None,
+                    help="原版 ELF 二进制路径（build_alloc 预留 EXTRA 曲名表槽位；缺省自动探测 data/ 或 Game1/）")
     ap.add_argument("--verbose", action="store_true",
                     help="输出子步骤逐记录详情（默认仅输出汇总和有限失败详情）")
     args = ap.parse_args()
@@ -141,9 +143,18 @@ def main():
 
     # ① 字集分析 + 槽分配（--elf 让 ELF 独有字也纳入分配）
     alloc_cmd = [PY, tool_path("build_alloc.py"), trans_path,
-                 "--out-alloc", alloc, "--out-new", newg]
+                 "--out-alloc", alloc, "--out-new", newg,
+                 # 全量管线：SC/选择/ELF 全部回写（闭环自验保证），回收已回写的原日文槽，
+                 # 为 EXTRA 曲名表槽位预留腾出容量。
+                 "--reclaim-translated"]
     if args.elf:
         alloc_cmd += ["--elf", os.path.abspath(args.elf)]
+    if args.elf_bin:
+        alloc_cmd += ["--elf-bin", os.path.abspath(args.elf_bin)]
+    else:
+        cand = os.path.join(os.path.dirname(DATA_DIR), "Game1", "SLPM_662.03")
+        if os.path.isfile(cand):
+            alloc_cmd += ["--elf-bin", cand]
     if args.verbose:
         alloc_cmd.append("--verbose")
     run("①alloc", alloc_cmd)

@@ -119,6 +119,19 @@ def render_char_to_pixels(char, font_path, size=22):
     return pixels_2d
 
 
+def build_notdef_template(font_path):
+    """渲染一个必然缺失的 PUA 字符，得到该 TTF 的 .notdef 空框模板字节。
+
+    中文字体（如 simhei）对不支持的字符会渲染成空框而不是空白；
+    若注入时把这些空框写进 LT.BIN，游戏里该字符会显示成空心方块。
+    返回模板字节用于比对；渲染失败返回 None（此时不启用跳过逻辑）。
+    """
+    pixels = render_char_to_pixels('\ue000', font_path)
+    if pixels is None:
+        return None
+    return pixels_to_glyph_bytes(pixels)
+
+
 def ensure_font(font_path):
     if font_path:
         return font_path
@@ -314,6 +327,9 @@ def inject_map(new_glyphs_path, font_path, output_path, base_bin=None,
         print(f"alloc 模式: 注入全部 {len(new_glyphs)} 个槽位（含 C_reuse）")
     else:
         new_glyphs = json.load(open(new_glyphs_path, encoding='utf-8'))
+    # 字体缺字模板：渲染结果与空框一致或全空 → 跳过，保留 base 字库原有字模
+    # （原版 LT.BIN 槽 142 自带完美 ♪，注入 simhei 的 .notdef 空框反而破坏了它）
+    notdef = build_notdef_template(font_path)
     injected, skipped = 0, []
     for index, char in new_glyphs:
         if index < 0 or index >= glyph_count:
@@ -324,6 +340,9 @@ def inject_map(new_glyphs_path, font_path, output_path, base_bin=None,
             skipped.append((index, char, "渲染失败"))
             continue
         gb = pixels_to_glyph_bytes(pixels)
+        if notdef is not None and (gb == notdef or not any(gb)):
+            skipped.append((index, char, "字体缺字形(保留原字模)"))
+            continue
         off = header_size + index * BYTES_PER_GLYPH
         data[off:off + BYTES_PER_GLYPH] = gb
         injected += 1

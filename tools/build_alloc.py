@@ -2,9 +2,10 @@
 """
 build_alloc.py — 中文字集分析 + 槽分配（阶段②）
 
-输入：translation*.json（{id: 中文text}，text 内可含 \n）
+输入：translation*.json（{id: 中文text}，text 内可含 \\n）
      glyph_map_full.json（{index: char} 校正映射）+ 脚本内 TAIL_MAP
      sc_text_export_v2.json（取 raw_int16 统计全脚本"已用槽集"）
+     --elf-bin 原版 ELF（预留 EXTRA 曲名表槽位，默认自动探测 data/ 或 Game1/）
 输出：alloc.json     {char: index}   覆盖 C_reuse(复用现有同形字形) + C_new(新分配空槽)
      new_glyphs.json [[index, char], ...]  需用中文字体渲染并注入的新字形
 
@@ -15,18 +16,36 @@ build_alloc.py — 中文字集分析 + 槽分配（阶段②）
            ★ 为何要"真正未使用"：小样是中日混排，其余记录仍显示日文；
              若复用假名/在用汉字槽，会连带改坏其它日文记录。全量翻译时此约束更保守、仍安全。
 
+🔴 EXTRA 曲名表预留（2026/07/31 截图乱码根因）：
+   原版 ELF 0x111C58–0x111EF0 是 EXTRA/Album 菜单的字符串表（24 首曲名 + ＮｏＤａｔａ +
+   符号串），运行时**直接按字形槽号渲染**，不回写、保持日文原文。若中文字被分到这些槽
+   （例如 齐→186、鱼→169、骄→159、黑→182），屏幕上就会出现 pi齐rr齐tt齐、鱼○骄黑七黑。
+   因此这些槽一律硬排除：C_new 不落槽，C_reuse 的**同形复用也强制改分新槽**（保证原字模
+   不被 --alloc 全槽重渲覆盖）。
+
+🔴 --reclaim-translated（全量回收模式）：
+   全量翻译（SC 15375 条 + 选择 207 段 + ELF 117 条全部回写，由 run_pipeline 闭环自验保证）
+   之后，SC/选择/ELF 中原日文槽不再被引用，唯一仍按日文显示的 LT 槽只剩 EXTRA 表。
+   此时 used 收敛为 {EXTRA ∪ 0}，原日文槽回收进空槽池，才能给 EXTRA 预留腾出容量。
+   默认（保守）模式仍按整份剧本已用槽计算，用于小样/中日混排场景。
+
 用法：
   python build_alloc.py translation_sample.json
-  python build_alloc.py translation_sample.json --out-alloc alloc.json --out-new new_glyphs.json
+  python build_alloc.py translation_full.json --elf data/elf_text_translated.json \
+      --reclaim-translated --elf-bin Game1/SLPM_662.03
 """
-import json, io, sys, argparse
-from bundle_paths import data_path
+import json, io, os, sys, argparse, struct
+from bundle_paths import data_path, BUNDLE_ROOT
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 MAPPATH = data_path("glyph_map_full.json")
 EXPORT = data_path("sc_text_export_v2.json")
 PUNCTMAP = data_path("punct_map.json")
 MAX_INDEX = 3498   # 渲染器有效 index 0..3498
+
+# EXTRA 曲名表区间（原版 ELF 文件偏移，运行时验证过的字符串表）
+ELF_EXTRA_START = 0x111C58
+ELF_EXTRA_END   = 0x111EF0   # 24 首曲名(0x111C58–0x111E9A) + ＮｏＤａｔａ(0x111EA0) + 符号串(0x111EB0–0x111EF0)
 
 TAIL_MAP = {3456:"—",3457:"箋",3458:"筐",3459:"綺",3460:"蛛",3461:"墟",3462:"軋",3463:"嘲",3464:"曖",3465:"眩",3466:"柩",3467:"埃",3468:"鬱",3469:"拗",3470:"囁",3471:"踵",3472:"籠",3473:"几",3474:"憑",3475:"謳",3476:"辣",3477:"嗚",3478:"焉",3479:"滲",3480:"津",3481:"遏",3482:"彷",3483:"佛",3484:"挪",3485:"揄",3486:"慎",3487:"嗅",3488:"丼",3489:"瞞",3490:"磔",3491:"峙",3492:"儚",3493:"遽",3494:"茫",3495:"枷",3496:"噪",3497:"踪",3498:"杞"}
 
@@ -64,6 +83,27 @@ def used_slots():
     return used
 
 
+def elf_extra_slots(path):
+    """原版 ELF EXTRA 区间内出现的字形槽号集合（0..MAX_INDEX）。"""
+    with open(path, 'rb') as f:
+        data = f.read()
+    slots = set()
+    for o in range(ELF_EXTRA_START, min(ELF_EXTRA_END, len(data) - 1), 2):
+        v = struct.unpack_from('<H', data, o)[0]
+        if 0 <= v <= MAX_INDEX:
+            slots.add(v)
+    return slots
+
+
+def find_elf_bin():
+    """探测原版 ELF 二进制：data/SLPM_662.03 → Game1/SLPM_662.03。"""
+    for cand in (data_path("SLPM_662.03"),
+                 os.path.join(BUNDLE_ROOT, "Game1", "SLPM_662.03")):
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("translation")
@@ -74,13 +114,38 @@ def main():
                     help="允许把 index 0 分配给中文字（默认禁止，见 pool 注释）")
     ap.add_argument("--elf", default=None,
                     help="ELF 翻译文件（列表格式），扫描其字符纳入分配")
+    ap.add_argument("--elf-bin", default=None,
+                    help="原版 ELF 二进制路径，用于预留 EXTRA 曲名表槽位（缺省自动探测 data/ 或 Game1/）")
+    ap.add_argument("--reclaim-translated", action="store_true",
+                    help="全量翻译模式：SC/选择/ELF 已全部回写，原日文槽除 EXTRA 表外不再被引用，可回收")
     ap.add_argument("--verbose", action="store_true",
                     help="输出完整字符表和复用抽查（默认仅输出汇总）")
     args = ap.parse_args()
 
     trans = json.load(open(args.translation, encoding='utf-8'))
     rev, idx2char = load_reverse_map()
-    used = used_slots()
+    script_used = used_slots()
+
+    # ── EXTRA 曲名表槽位预留 ──
+    extra = set()
+    if args.elf_bin:
+        if not os.path.isfile(args.elf_bin):
+            print(f"!! --elf-bin 不存在: {args.elf_bin}", file=sys.stderr)
+            sys.exit(2)
+        extra = elf_extra_slots(args.elf_bin)
+    else:
+        cand = find_elf_bin()
+        if cand:
+            extra = elf_extra_slots(cand)
+        else:
+            print("!! 未找到原版 ELF，无法预留 EXTRA 曲名表槽位（可传 --elf-bin）",
+                  file=sys.stderr)
+
+    if args.reclaim_translated:
+        # 全量翻译：SC/选择/ELF 全部回写后，原日文槽除 EXTRA 表外不再被引用，整体回收。
+        used = {0} | set(extra)
+    else:
+        used = script_used | set(extra)
 
     # 唯一中文字集（去掉 \n 和说明键）
     chars = set()
@@ -109,10 +174,12 @@ def main():
                         chars.add(ch)
 
     # ── 第1遍：分出 C_reuse / C_new，收集 reuse 占用的 index ──
+    # 🔴 原槽落在 EXTRA 预留区的字符（即使字库同形）也强制进 C_new：保证 EXTRA 槽位
+    #    不在 alloc.json 中，注入器 --alloc 全槽重渲时不会覆盖这些槽的原始日文字模。
     reuse_list, new_list = [], []
     reuse_idx = set()
     for ch in sorted(chars):
-        if ch in rev:
+        if ch in rev and rev[ch] not in extra:
             reuse_list.append(ch)
             reuse_idx.add(rev[ch])
         else:
@@ -129,7 +196,8 @@ def main():
 
     def pool(lo, hi):
         return [i for i in range(lo, hi + 1)
-                if i not in used and i not in reuse_idx and i not in reserved]
+                if i not in used and i not in reuse_idx and i not in reserved
+                and i not in extra]   # EXTRA 预留槽硬排除（used 未包含时也生效）
     free = pool(491, 3455) + pool(3456, 3498) + pool(208, 490) + pool(0, 207)
     free_iter = iter(free)
 
@@ -142,7 +210,9 @@ def main():
         try:
             idx = next(free_iter)
         except StopIteration:
-            print(f"!! 空槽耗尽，无法为 '{ch}' 分配", file=sys.stderr)
+            hint = ("（EXTRA 曲名表预留占用了部分空槽；全量翻译场景可加 --reclaim-translated "
+                    "回收已回写的原日文槽）" if extra else "")
+            print(f"!! 空槽耗尽，无法为 '{ch}' 分配 {hint}", file=sys.stderr)
             sys.exit(2)
         alloc[ch] = idx
         new_glyphs.append([idx, ch])
@@ -153,7 +223,10 @@ def main():
     print(f"唯一中文字: {len(chars)}")
     print(f"  C_reuse(复用现有字形): {len(reuse_list)}")
     print(f"  C_new(需造新字形):     {len(new_list)}")
-    print(f"全脚本已用槽: {len(used)}  空槽池: {len(free)}  余量: {len(free)-len(new_list)}")
+    print(f"全脚本已用槽: {len(script_used)}  空槽池: {len(free)}  余量: {len(free)-len(new_list)}")
+    if extra:
+        mode = "全量回收模式" if args.reclaim_translated else "保守模式"
+        print(f"EXTRA 曲名表预留槽: {len(extra)}（{mode}）")
     print(f"输出: {args.out_alloc} / {args.out_new}")
     if args.verbose:
         print(f"C_reuse 字符: {''.join(reuse_list)}")
