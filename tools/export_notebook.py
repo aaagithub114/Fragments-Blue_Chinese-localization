@@ -13,7 +13,8 @@ sys.stdout.reconfigure(encoding="utf-8")
 
 ELF = Path("Game1/SLPM_662.03")
 GLYPH_MAP = Path("data/glyph_map_full.json")
-BLOCK_START = 0x109898
+# (起点, 终点, id 基址)：笔记/回忆录块 + 人物/线索档案块
+BLOCKS = [(0x109898, 0x10E090, 1000), (0x113670, 0x113960, 2000)]
 OUT = Path("data/notebook_export.json")
 
 gm = json.loads(GLYPH_MAP.read_text(encoding="utf-8"))
@@ -25,39 +26,34 @@ def is_glyph(v: int) -> bool:
 
 
 entries = []
-i = BLOCK_START
-n = len(data)
-while i < n - 4:
-    v = struct.unpack_from("<H", data, i)[0]
-    if v == 0:
-        i += 2
-        continue
-    if v == 0xFFFF:
-        i += 2
-        continue
-    if not is_glyph(v):
-        break
-    toks = []
-    while i < n - 4:
-        w = struct.unpack_from("<H", data, i)[0]
-        if w == 0xFFFF:
+for BLOCK_START, BLOCK_END, BASE_ID in BLOCKS:
+    i = BLOCK_START
+    while i < BLOCK_END - 4:
+        v = struct.unpack_from("<H", data, i)[0]
+        if v == 0 or v == 0xFFFF:
+            i += 2
+            continue
+        if not is_glyph(v):
             break
-        if not is_glyph(w):
-            break
-        toks.append(w)
-        i += 2
-    entries.append((i - len(toks) * 2, toks))
-    # 跳过 FFFF（若存在）
-    if struct.unpack_from("<H", data, i)[0] == 0xFFFF:
-        i += 2
+        toks = []
+        while i < BLOCK_END - 4:
+            w = struct.unpack_from("<H", data, i)[0]
+            if w == 0xFFFF or not is_glyph(w):
+                break
+            toks.append(w)
+            i += 2
+        entries.append((i - len(toks) * 2, toks, BASE_ID))
+        # 跳过 FFFF（若存在）
+        if struct.unpack_from("<H", data, i)[0] == 0xFFFF:
+            i += 2
 
 # 记录 id 从 1000 起（避免与现有 ELF 记录 id 冲突）
 records = []
 seen = set()
-for idx, (off, toks) in enumerate(entries):
+for idx, (off, toks, base) in enumerate(entries):
     jp = "".join(gm.get(str(t), "?") for t in toks)
     rec = {
-        "id": 1000 + idx,
+        "id": base + idx,
         "offset": f"0x{off:07X}",
         "caps": [len(toks)],
         "jp": [jp],
