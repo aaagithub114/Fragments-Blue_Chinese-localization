@@ -56,6 +56,12 @@ MAX_INDEX = 3498   # 渲染器有效 index 0..3498
 ELF_EXTRA_START = 0x111C58
 ELF_EXTRA_END   = 0x111EF0   # 24 首曲名(0x111C58–0x111E9A) + ＮｏＤａｔａ(0x111EA0) + 符号串(0x111EB0–0x111EF0)
 
+# 章节选择标题表（0x109880–0x109C70，字形索引数组，FFFF 分隔）
+# 这些标题是日文固定文本，不翻译，但槽被重分配后会渲染乱字。
+# 参见 docs/KNOWLEDGE_ARCHIVE.md §2.2「三处上屏文本流」之后续。
+ELF_CHAPTER_TITLE_START = 0x109880
+ELF_CHAPTER_TITLE_END   = 0x109C70
+
 TAIL_MAP = {3456:"—",3457:"箋",3458:"筐",3459:"綺",3460:"蛛",3461:"墟",3462:"軋",3463:"嘲",3464:"曖",3465:"眩",3466:"柩",3467:"埃",3468:"鬱",3469:"拗",3470:"囁",3471:"踵",3472:"籠",3473:"几",3474:"憑",3475:"謳",3476:"辣",3477:"嗚",3478:"焉",3479:"滲",3480:"津",3481:"遏",3482:"彷",3483:"佛",3484:"挪",3485:"揄",3486:"慎",3487:"嗅",3488:"丼",3489:"瞞",3490:"磔",3491:"峙",3492:"儚",3493:"遽",3494:"茫",3495:"枷",3496:"噪",3497:"踪",3498:"杞"}
 
 
@@ -98,6 +104,22 @@ def elf_extra_slots(path):
         data = f.read()
     slots = set()
     for o in range(ELF_EXTRA_START, min(ELF_EXTRA_END, len(data) - 1), 2):
+        v = struct.unpack_from('<H', data, o)[0]
+        if 0 <= v <= MAX_INDEX:
+            slots.add(v)
+    return slots
+
+
+def elf_chapter_title_slots(path):
+    """ELF 章节选择标题表（0x109880–0x109C70）所有字形槽号。
+
+    这些标题是日文固定文本（「故郷へ」「紙飛行機」「衝撃的な出会い」等），
+    不翻译，但槽被重分配后会渲染成乱字。必须永久预留。
+    """
+    with open(path, 'rb') as f:
+        data = f.read()
+    slots = set()
+    for o in range(ELF_CHAPTER_TITLE_START, min(ELF_CHAPTER_TITLE_END, len(data) - 1), 2):
         v = struct.unpack_from('<H', data, o)[0]
         if 0 <= v <= MAX_INDEX:
             slots.add(v)
@@ -171,11 +193,21 @@ def main():
         print("!! 未找到原版 SC.BIN，无法预留讲话人名牌槽位（可传 --sc-bin）",
               file=sys.stderr)
 
+    # ── ELF 固定文本预留（章节标题表等，日文不翻译，槽不能挪用）──
+    elf_bin_path = args.elf_bin or find_elf_bin()
+    elf_fixed_keep = set()
+    if elf_bin_path and os.path.isfile(elf_bin_path):
+        elf_fixed_keep = elf_chapter_title_slots(elf_bin_path)
+        # 将来可在此追加其他 ELF 固定文本区的槽位扫描
+    else:
+        print("!! 未找到原版 ELF，无法预留章节标题槽位（可传 --elf-bin）",
+              file=sys.stderr)
+
     if args.reclaim_translated:
         # 全量翻译：SC 对话/选择/ELF 全部回写后，原日文槽除 EXTRA 表与未译名牌外不再被引用。
-        used = {0} | set(extra) | speaker_keep
+        used = {0} | set(extra) | speaker_keep | elf_fixed_keep
     else:
-        used = script_used | set(extra) | speaker_keep
+        used = script_used | set(extra) | speaker_keep | elf_fixed_keep
 
     # 唯一中文字集（去掉 \n 和说明键）
     chars = set()
@@ -265,6 +297,7 @@ def main():
         print(f"EXTRA 曲名表预留槽: {len(extra)}（{mode}）")
     print(f"讲话人名牌预留槽: {len(speaker_keep)}"
           f"（已提供译名 {len(speaker_names)} 个）")
+    print(f"ELF 固定文本预留槽: {len(elf_fixed_keep)}（章节标题表）")
     print(f"输出: {args.out_alloc} / {args.out_new}")
     if args.verbose:
         print(f"C_reuse 字符: {''.join(reuse_list)}")
