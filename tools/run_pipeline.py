@@ -121,6 +121,8 @@ def main():
     ap.add_argument("--elf", default=None, help="ELF 翻译文件（列表格式），字符纳入分配")
     ap.add_argument("--elf-bin", default=None,
                     help="原版 ELF 二进制路径（build_alloc 预留 EXTRA 曲名表槽位；缺省自动探测 data/ 或 Game1/）")
+    ap.add_argument("--speakers", default=None,
+                    help="讲话人译名表 speaker_names.json：其用字纳入分配，并在 ③ 之后回写名牌块")
     ap.add_argument("--verbose", action="store_true",
                     help="输出子步骤逐记录详情（默认仅输出汇总和有限失败详情）")
     args = ap.parse_args()
@@ -155,6 +157,10 @@ def main():
         cand = os.path.join(os.path.dirname(DATA_DIR), "Game1", "SLPM_662.03")
         if os.path.isfile(cand):
             alloc_cmd += ["--elf-bin", cand]
+    # 讲话人名牌：无论是否给译名，build_alloc 都会扫描原版 SC.BIN 预留未译名牌的槽位。
+    alloc_cmd += ["--sc-bin", sc_path]
+    if args.speakers:
+        alloc_cmd += ["--speakers", os.path.abspath(args.speakers)]
     if args.verbose:
         alloc_cmd.append("--verbose")
     run("①alloc", alloc_cmd)
@@ -176,6 +182,15 @@ def main():
     if args.verbose:
         sc_cmd.append("--verbose")
     run("③sc-write", sc_cmd)
+
+    # ③b 讲话人名牌回写（FFF0…FFFF 第三处上屏文本流，见 sc_speaker.py）
+    if args.speakers:
+        spk_cmd = [PY, tool_path("sc_speaker_writer.py"),
+                   os.path.abspath(args.speakers), alloc,
+                   "--sc", sc_out, "--orig-sc", sc_path, "--out", sc_out]
+        if args.verbose:
+            spk_cmd.append("--verbose")
+        run("③b speaker", spk_cmd)
 
     # ④ 通用闭环自验
     print(f"\n{'='*60}\n[④verify] 重解码 SC_patched 逐条比对译文\n{'='*60}")

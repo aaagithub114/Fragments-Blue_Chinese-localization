@@ -29,6 +29,14 @@ build_alloc.py — 中文字集分析 + 槽分配（阶段②）
    此时 used 收敛为 {EXTRA ∪ 0}，原日文槽回收进空槽池，才能给 EXTRA 预留腾出容量。
    默认（保守）模式仍按整份剧本已用槽计算，用于小样/中日混排场景。
 
+🔴 讲话人名牌预留（2026/08/02 名牌乱字根因）：
+   上面"原日文槽不再被引用"的前提**曾经是错的**：SC.BIN 的 FFF0…FFFF 讲话人名牌块是
+   第三处上屏文本流，既不在 sc_text_export_v2.json 的 raw_int16 里（used_slots() 看不见），
+   也没有任何回写器处理。全量回收把 沢/騎/須/駿/馬/気/間/険/機/懐/達 的槽改分给中文字后，
+   3479 处名牌渲染成乱字（矢沢百花→矢讴百花、須藤駿馬→络藤玷飞）。
+   现在一律扫描原版 SC.BIN 的名牌块：有中文译名（--speakers，由 sc_speaker_writer 回写）
+   的块可回收，其余块的槽位在两种模式下都强制预留。
+
 用法：
   python build_alloc.py translation_sample.json
   python build_alloc.py translation_full.json --elf data/elf_text_translated.json \
@@ -36,6 +44,7 @@ build_alloc.py — 中文字集分析 + 槽分配（阶段②）
 """
 import json, io, os, sys, argparse, struct
 from bundle_paths import data_path, BUNDLE_ROOT
+import sc_speaker
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 MAPPATH = data_path("glyph_map_full.json")
@@ -118,6 +127,12 @@ def main():
                     help="原版 ELF 二进制路径，用于预留 EXTRA 曲名表槽位（缺省自动探测 data/ 或 Game1/）")
     ap.add_argument("--reclaim-translated", action="store_true",
                     help="全量翻译模式：SC/选择/ELF 已全部回写，原日文槽除 EXTRA 表外不再被引用，可回收")
+    ap.add_argument("--speakers", default=None,
+                    help="讲话人译名表 speaker_names.json {日文名:中文名}，其用字纳入分配、"
+                         "其名牌槽位可回收（由 sc_speaker_writer.py 回写）")
+    ap.add_argument("--sc-bin", default=None,
+                    help="原版 SC.BIN 路径，用于扫描讲话人名牌块并预留未译名牌的槽位"
+                         "（缺省自动探测 data/v5_SC.BIN 或 Game1/DATA/SC.BIN）")
     ap.add_argument("--verbose", action="store_true",
                     help="输出完整字符表和复用抽查（默认仅输出汇总）")
     args = ap.parse_args()
@@ -141,11 +156,26 @@ def main():
             print("!! 未找到原版 ELF，无法预留 EXTRA 曲名表槽位（可传 --elf-bin）",
                   file=sys.stderr)
 
-    if args.reclaim_translated:
-        # 全量翻译：SC/选择/ELF 全部回写后，原日文槽除 EXTRA 表外不再被引用，整体回收。
-        used = {0} | set(extra)
+    # ── 讲话人名牌槽位预留（第三处上屏文本流，见文件头注释）──
+    speaker_names = {}
+    if args.speakers:
+        speaker_names = {k: v for k, v in
+                         json.load(open(args.speakers, encoding='utf-8')).items()
+                         if not k.startswith("_")}
+    sc_bin = args.sc_bin or sc_speaker.find_sc_bin()
+    speaker_keep = set()
+    if sc_bin and os.path.isfile(sc_bin):
+        speaker_keep = sc_speaker.reserved_slots(open(sc_bin, 'rb').read(),
+                                                 set(speaker_names), idx2char)
     else:
-        used = script_used | set(extra)
+        print("!! 未找到原版 SC.BIN，无法预留讲话人名牌槽位（可传 --sc-bin）",
+              file=sys.stderr)
+
+    if args.reclaim_translated:
+        # 全量翻译：SC 对话/选择/ELF 全部回写后，原日文槽除 EXTRA 表与未译名牌外不再被引用。
+        used = {0} | set(extra) | speaker_keep
+    else:
+        used = script_used | set(extra) | speaker_keep
 
     # 唯一中文字集（去掉 \n 和说明键）
     chars = set()
@@ -172,6 +202,12 @@ def main():
                 for ch in str(v):
                     if ch != "\n":
                         chars.add(ch)
+
+    # 并入讲话人中文译名用字（名牌由 sc_speaker_writer.py 回写，缺字会被判 overflow 保留日文）
+    for zh in speaker_names.values():
+        for ch in zh:
+            if ch != "\n":
+                chars.add(ch)
 
     # ── 第1遍：分出 C_reuse / C_new，收集 reuse 占用的 index ──
     # 🔴 原槽落在 EXTRA 预留区的字符（即使字库同形）也强制进 C_new：保证 EXTRA 槽位
@@ -227,6 +263,8 @@ def main():
     if extra:
         mode = "全量回收模式" if args.reclaim_translated else "保守模式"
         print(f"EXTRA 曲名表预留槽: {len(extra)}（{mode}）")
+    print(f"讲话人名牌预留槽: {len(speaker_keep)}"
+          f"（已提供译名 {len(speaker_names)} 个）")
     print(f"输出: {args.out_alloc} / {args.out_new}")
     if args.verbose:
         print(f"C_reuse 字符: {''.join(reuse_list)}")

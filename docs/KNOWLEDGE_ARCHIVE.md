@@ -73,6 +73,31 @@
 
 **回写策略**：等 token 数就地替换（控制码/FFFE/FFFB/FFF0 原位不动，文件大小零变化）
 
+### 🔴 SC.BIN 有**三处**上屏文本流（2026/08/02 名牌乱字根因）
+
+| # | 位置 | 回写器 | 数据源 |
+|---|------|--------|--------|
+| ① | `FF84` 布局头之后的对话正文 | `sc_bin_writer.py` | `translation_full.json` |
+| ② | `0x1CA104..0x1CB96E` 选择区段 | `choices_writer.py` | `choices_segments.json` |
+| ③ | `FFF0 <rec_id> <字形…> FFFF` **讲话人名牌** | `sc_speaker_writer.py` | `speaker_names.json` |
+
+③ 长期无人处理，且**不在 `sc_text_export_v2.json` 的 `raw_int16` 里**（导出器只把它渲染成
+`speaker` 字段），所以 `build_alloc.py` 的 `used_slots()` 根本看不见这些槽。
+`--reclaim-translated` 于是误判「原日文槽已无人引用」，把 沢/騎/須/駿/馬/気/間/険/機/懐/達
+的槽位改分给中文字，**3479 处名牌渲染成乱字**：
+
+```
+矢沢百花 → 矢讴百花     芹沢優騎 → 芹讴優囔     須藤駿馬 → 络藤玷飞
+矢沢千花 → 矢讴千花     元気な女 → 元噢な女     間延びした声 → 喽延びした声
+```
+
+9299 个 FFF0 块中 9287 个是真名牌（35 种名字，每种 token 数固定），另 12 个块内混有
+`>=0xFF00` 控制码，不是名牌，**禁止改写**，其字形槽必须永久预留。
+
+**教训**：判断"某槽是否还被引用"不能只看导出文件，必须回到二进制扫描**所有**渲染流。
+`build_alloc.py` 现在无条件扫描原版 SC.BIN 的名牌块，只有出现在 `--speakers` 译名表里
+（即确实会被回写）的块才允许回收槽位。
+
 ## 2.3 PR.BIN 系统 UI 图集（已静态反汇编验证 2026/07/30）
 
 > 🔴 **旧结论已被推翻**。本节此前记载「16 字节头部 + 2375 字形 × 144 字节（同 LT.BIN 格式）」，
@@ -297,6 +322,8 @@ ELF `0x111EA0` = 未/解/锁 三字索引 + 补白；pierrette 等 24 首曲名�
 - `elf_text_writer.py` — ELF 文本段 patch
 - `export_notebook.py` — ELF 笔记/回忆录块导出（0x109898，916 条）
 - `choices_writer.py` — 选择画面文本回写
+- `sc_speaker.py` — SC.BIN 讲话人名牌块扫描（共享模块，供分配预留与回写共用）
+- `sc_speaker_writer.py` — 讲话人名牌等 token 回写
 - `export_text_v2.py` — SC.BIN 文本导出（全量 15375 条）
 - `export_choices.py` — 选择文本导出（209 段）
 - `make_iso.py` — ISO 就地扇区覆盖构建
@@ -308,6 +335,7 @@ ELF `0x111EA0` = 未/解/锁 三字索引 + 补白；pierrette 等 24 首曲名�
 - `punct_map.json` — 中文标点映射
 - `sc_text_export_v2.json` — 全量剧本导出
 - `choices_segments.json` — 选择文本导出
+- `speaker_names.json` — 讲话人名牌译名表（35 种，日文名→中文名）
 
 ## 4.2 文件完整性 Hash 算法
 
